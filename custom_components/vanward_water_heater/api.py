@@ -140,6 +140,12 @@ class VanwardApiClient:
         try:
             return await asyncio.wait_for(self._wait_for_login_response(), timeout=20)
         except TimeoutError as err:
+            _LOGGER.warning(
+                "Timed out waiting for Vanward login devices "
+                "(states=%d, ws_connected=%s)",
+                len(self.states),
+                self.connected,
+            )
             raise VanwardNoDevicesError(
                 "No devices returned by the Vanward account"
             ) from err
@@ -312,6 +318,11 @@ class VanwardApiClient:
                 message = await self._ws.receive()
                 if message.type == aiohttp.WSMsgType.BINARY:
                     await self._handle_binary(message.data)
+                elif message.type == aiohttp.WSMsgType.TEXT:
+                    _LOGGER.warning(
+                        "Vanward sent a text frame instead of binary: %s",
+                        str(message.data)[:500],
+                    )
                 elif message.type in (
                     aiohttp.WSMsgType.CLOSE,
                     aiohttp.WSMsgType.CLOSED,
@@ -348,12 +359,29 @@ class VanwardApiClient:
 
     async def _handle_binary(self, data: bytes) -> None:
         command, payload = decode_message(data)
+        _LOGGER.debug(
+            "Vanward frame command=0x%02x payload_keys=%s",
+            command,
+            list(payload),
+        )
         if _payload_indicates_auth_error(payload):
             raise VanwardSessionExpired("Vanward session expired")
         if command == COMMAND_LOGIN:
             states = states_from_login_payload(payload)
             if not states:
-                _LOGGER.debug("Ignoring Vanward login response without devices")
+                data_payload = payload.get("data") or payload.get("Data") or {}
+                devices = (
+                    data_payload.get("Devices")
+                    or payload.get("Devices")
+                    or []
+                )
+                _LOGGER.warning(
+                    "Vanward login response has no usable devices "
+                    "(keys=%s, device_count=%d, message=%s)",
+                    list(payload),
+                    len(devices),
+                    payload.get("Msg") or payload.get("Message"),
+                )
                 return
             self.states = states
             for device_id, state in self.states.items():

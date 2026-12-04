@@ -148,15 +148,35 @@ def decode_message(message: bytes | bytearray) -> tuple[int, dict[str, Any]]:
 def states_from_login_payload(payload: dict[str, Any]) -> dict[str, VanwardDeviceState]:
     """Build all device states returned by login."""
 
-    devices = payload.get("data", {}).get("Devices") or payload.get("Devices") or []
+    data = payload.get("data") or payload.get("Data") or {}
+    devices = data.get("Devices") or payload.get("Devices") or []
     states: dict[str, VanwardDeviceState] = {}
+    _LOGGER.debug(
+        "Vanward login payload keys=%s device_count=%d",
+        list(payload),
+        len(devices),
+    )
     for device in devices:
         raw_device_id = device.get("DeviceId")
         status = device.get("Status")
+        product = device.get("Product") or {}
+        masked_id = (
+            f"{str(raw_device_id)[:4]}***" if raw_device_id is not None else None
+        )
+        _LOGGER.debug(
+            "Vanward device id=%s model=%s series=%s name=%s "
+            "status_type=%s status_len=%s device_keys=%s",
+            masked_id,
+            product.get("Model"),
+            product.get("Series"),
+            device.get("Name") or product.get("Name"),
+            type(status).__name__,
+            len(status) if isinstance(status, list) else None,
+            list(device),
+        )
         if raw_device_id is None or not status:
             continue
         device_id = str(raw_device_id)
-        product = device.get("Product") or {}
         info = VanwardDeviceInfo(
             device_id=device_id,
             model=product.get("Model"),
@@ -173,7 +193,9 @@ def state_from_status(
     """Convert the raw status list into the writable operational status list."""
 
     if len(status) <= 33:
-        raise ValueError("Status payload does not contain the expected fields")
+        raise ValueError(
+            f"Status payload has {len(status)} fields (expected >= 34): {status}"
+        )
 
     operational_status = [
         status[1],
